@@ -3,25 +3,13 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Threading.Tasks;
-using Microsoft.AspNetCore.Cryptography.KeyDerivation;
+using Delta.AppServer.Core.Security;
 using Microsoft.EntityFrameworkCore;
 
 namespace Delta.AppServer.Encryption;
 
 public class EncryptionService(DeltaContext context)
 {
-    private readonly byte[] _salt =
-    {
-        0x30, 0x04, 0xa3, 0x66, 0x44, 0x6f, 0x7d, 0xd2,
-        0x6d, 0xf0, 0x99, 0x8e, 0x01, 0x3a, 0x92, 0xc5,
-        0x41, 0xe6, 0xd0, 0x18, 0x4f, 0x52, 0xe8, 0xe9,
-        0xe2, 0x08, 0xe8, 0x8a, 0x31, 0xd3, 0x32, 0x46,
-        0xb7, 0xed, 0x8e, 0x43, 0x3a, 0x1a, 0xd7, 0x72,
-        0x45, 0x39, 0xdf, 0xee, 0xa8, 0x8e, 0xbc, 0x78,
-        0x24, 0xd8, 0x65, 0xfc, 0xf3, 0x1d, 0x05, 0x5f,
-        0xa4, 0xa1, 0x5a, 0xec, 0x70, 0x9d, 0x14, 0x0e
-    };
-
     public async Task AddEncryptionKey(CreateEncryptionKeyRequest request)
     {
         if (request.KeyLength != 256)
@@ -42,7 +30,7 @@ public class EncryptionService(DeltaContext context)
             return;
         }
 
-        var value = Guid.NewGuid().ToString();
+        var value = RandomNumberGenerator.GetBytes(request.KeyLength / 8).ToHexString();
         var encryptionKey = new EncryptionKey
         {
             Name = name,
@@ -75,7 +63,7 @@ public class EncryptionService(DeltaContext context)
         RandomNumberGenerator.Fill(nonce);
         var cipherData = new byte[plainData.Length];
         var tag = new byte[AesGcm.TagByteSizes.MaxSize];
-        var key = GetKey(encryptionKey, _salt);
+        var key = GetKey(encryptionKey);
         if (key == null)
         {
             return null;
@@ -100,7 +88,7 @@ public class EncryptionService(DeltaContext context)
             AesGcm.NonceByteSizes.MaxSize + dataLength, AesGcm.TagByteSizes.MaxSize);
         var plainText = new byte[data.Count];
 
-        var key = GetKey(encryptionKey, _salt);
+        var key = GetKey(encryptionKey);
         if (key == null)
         {
             return null;
@@ -122,19 +110,20 @@ public class EncryptionService(DeltaContext context)
         return await q.FirstOrDefaultAsync();
     }
 
-    private static byte[]? GetKey(EncryptionKey key, byte[] salt)
+    private static byte[]? GetKey(EncryptionKey key)
     {
         if (key.Value == null)
         {
             return null;
         }
 
-        return KeyDerivation.Pbkdf2(
-            password: key.Value,
-            salt: salt,
-            prf: KeyDerivationPrf.HMACSHA512,
-            iterationCount: 10000,
-            numBytesRequested: 256 / 8);
+        var keyBytes = new byte[key.Value.Length / 2];
+        for (var i = 0; i < keyBytes.Length; i++)
+        {
+            keyBytes[i] = Convert.ToByte(key.Value.Substring(i * 2, 2), 16);
+        }
+
+        return keyBytes;
     }
 
     public async Task EnableKey(long encryptionKeyId)
